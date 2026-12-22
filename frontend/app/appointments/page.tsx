@@ -2,91 +2,147 @@
 
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { Suspense, useCallback, useEffect, useState } from "react";
-import { api, ApiError, AppointmentRead, getToken } from "@/lib/api";
+import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
+import {
+  api, errorMessage, getToken, isAuthError,
+  type AppointmentRead, type DoctorRead, type HospitalRead,
+} from "@/lib/api";
+import { Empty, ErrorBox, Loading, LoginPrompt, formatDate } from "../components/ui";
 
 function AppointmentsInner() {
-  const search = useSearchParams();
-  const bookedRef = search.get("booked");
+  const bookedRef = useSearchParams().get("booked");
   const [appointments, setAppointments] = useState<AppointmentRead[]>([]);
+  const [doctors, setDoctors] = useState<Map<string, DoctorRead>>(new Map());
+  const [hospitals, setHospitals] = useState<Map<string, HospitalRead>>(new Map());
+  const [filter, setFilter] = useState<"all" | "booked" | "cancelled">("all");
   const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
   const [needsLogin, setNeedsLogin] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [cancelling, setCancelling] = useState<string | null>(null);
+  const [confirmId, setConfirmId] = useState<string | null>(null);
 
-  const load = useCallback(() => {
-    if (!getToken()) {
-      setNeedsLogin(true);
-      setLoading(false);
-      return;
-    }
-    setNeedsLogin(false);
-    api
-      .myAppointments()
-      .then(setAppointments)
-      .catch((e) => {
-        if (e instanceof ApiError && e.status === 401) {
-          setNeedsLogin(true);
-        } else {
-          setError(e instanceof ApiError ? e.message : "Failed to load — please try again");
-        }
-      })
-      .finally(() => setLoading(false));
+  const load = useCallback(async () => {
+    if (!getToken()) { setNeedsLogin(true); setLoading(false); return; }
+    setNeedsLogin(false); setLoading(true); setError("");
+    try {
+      const [appts, docs, hosps] = await Promise.all([
+        api.myAppointments(),
+        api.listDoctors().catch(() => [] as DoctorRead[]),
+        api.listHospitals().catch(() => [] as HospitalRead[]),
+      ]);
+      setAppointments(appts);
+      setDoctors(new Map(docs.map((d) => [d.id, d])));
+      setHospitals(new Map(hosps.map((h) => [h.id, h])));
+    } catch (e) {
+      if (isAuthError(e)) setNeedsLogin(true);
+      else setError(errorMessage(e));
+    } finally { setLoading(false); }
   }, []);
 
-  useEffect(load, [load]);
+  useEffect(() => { load(); }, [load]);
 
   async function cancel(id: string) {
+    setCancelling(id); setError(""); setNotice("");
     try {
       await api.cancel(id, "Cancelled by patient");
-      load();
-    } catch (e) {
-      setError(e instanceof ApiError ? e.message : "Cancellation failed");
-    }
+      setNotice("Appointment cancelled. The demo slot is available again.");
+      setConfirmId(null);
+      await load();
+    } catch (e) { setError(errorMessage(e)); }
+    finally { setCancelling(null); }
   }
+
+  const visible = useMemo(
+    () => appointments.filter((a) => filter === "all" || a.status === filter),
+    [appointments, filter]);
 
   return (
     <div>
-      <h1>My Appointments</h1>
+      <p className="eyebrow">Your bookings</p>
+      <h1>My appointments</h1>
+      <p className="subtitle">
+        Keep your MC- reference code for your visit. Demo slots are synthetic; the booking record
+        and reference are real within this system.
+      </p>
+
       {bookedRef && (
-        <div className="banner info">
-          ✅ Booking confirmed — reference code <strong>{bookedRef}</strong>. Keep it for your visit.
+        <div className="banner success" role="status">
+          Booking confirmed — reference code <strong>{bookedRef}</strong>.
         </div>
       )}
-      {needsLogin && (
-        <div className="banner info">
-          Please <Link href="/login">log in</Link> to view your appointments. Demo account:{" "}
-          <code>patient@example.com</code> / <code>Patient1234!</code>
-        </div>
-      )}
-      {error && <p className="error">{error}</p>}
-      {loading && <p className="meta">Loading…</p>}
+      {notice && <div className="banner success" role="status">{notice}</div>}
+      {needsLogin && <LoginPrompt what="view your appointments" />}
+      {error && <ErrorBox message={error} onRetry={load} />}
+      {loading && <Loading label="Loading your appointments…" />}
 
-      {!loading && appointments.length === 0 && !error && !needsLogin && (
-        <p className="meta">No appointments yet. Find a doctor to book your first visit.</p>
-      )}
-
-      {appointments.map((a) => (
-        <div key={a.id} className="card">
-          <strong>{a.reference_code}</strong>
-          <span style={{ marginLeft: 10 }} className="meta">
-            status: {a.status}
-          </span>
-          {a.reason_note && <p className="meta">Reason: {a.reason_note}</p>}
-          {a.status === "booked" && (
-            <button className="btn danger" style={{ marginTop: 8 }} onClick={() => cancel(a.id)}>
-              Cancel appointment
+      {!needsLogin && !loading && (
+        <div className="chips" role="group" aria-label="Filter appointments by status">
+          {(["all", "booked", "cancelled"] as const).map((f) => (
+            <button key={f} type="button" className={`chip ${filter === f ? "active" : ""}`}
+              aria-pressed={filter === f} onClick={() => setFilter(f)}>
+              {f === "all" ? "All" : f === "booked" ? "Booked" : "Cancelled"}
+              {` (${f === "all" ? appointments.length : appointments.filter((a) => a.status === f).length})`}
             </button>
-          )}
+          ))}
         </div>
-      ))}
+      )}
+
+      {!loading && !needsLogin && !error && visible.length === 0 && (
+        <Empty title={appointments.length === 0 ? "No appointments yet" : "Nothing in this filter"}>
+          <p style={{ marginBottom: 14 }}>Find a verified doctor and book your first visit.</p>
+          <Link href="/doctors" className="btn">Browse verified doctors</Link>
+        </Empty>
+      )}
+
+      {visible.map((a) => {
+        const doctor = doctors.get(a.doctor_id);
+        const hospital = hospitals.get(a.hospital_id);
+        return (
+          <article key={a.id} className="card appt">
+            <div>
+              <span className="ref">{a.reference_code}</span>{" "}
+              <span className={`badge ${a.status === "booked" ? "booked" : "cancelled"}`}>{a.status}</span>{" "}
+              <span className="badge demo">Demo slot</span>
+              <p style={{ marginTop: 8 }}>
+                <strong>{doctor ? doctor.full_name : "Doctor"}</strong>
+                {doctor?.specialties[0] ? ` · ${doctor.specialties[0].name}` : ""}
+                {hospital ? ` · ${hospital.name}` : ""}
+              </p>
+              <p className="meta">Booked on {formatDate(a.booked_at)}</p>
+              {a.reason_note && <p className="meta">Reason: {a.reason_note}</p>}
+              {a.status === "cancelled" && a.cancellation_reason && (
+                <p className="meta">Cancellation: {a.cancellation_reason}</p>
+              )}
+              {!doctor && (
+                <p className="meta">Doctor details are not in the public verified list, so only the reference is shown.</p>
+              )}
+            </div>
+            {a.status === "booked" && (
+              confirmId === a.id ? (
+                <div>
+                  <p className="meta">Cancel this appointment?</p>
+                  <div className="form-actions" style={{ marginTop: 8 }}>
+                    <button type="button" className="btn danger" disabled={cancelling === a.id}
+                      onClick={() => cancel(a.id)}>
+                      {cancelling === a.id ? "Cancelling…" : "Yes, cancel"}
+                    </button>
+                    <button type="button" className="btn secondary" onClick={() => setConfirmId(null)}>Keep it</button>
+                  </div>
+                </div>
+              ) : (
+                <button type="button" className="btn danger" onClick={() => setConfirmId(a.id)}>
+                  Cancel appointment
+                </button>
+              )
+            )}
+          </article>
+        );
+      })}
     </div>
   );
 }
 
 export default function AppointmentsPage() {
-  return (
-    <Suspense fallback={<p className="meta">Loading…</p>}>
-      <AppointmentsInner />
-    </Suspense>
-  );
+  return <Suspense fallback={<Loading label="Loading appointments…" />}><AppointmentsInner /></Suspense>;
 }

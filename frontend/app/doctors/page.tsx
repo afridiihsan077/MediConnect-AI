@@ -1,55 +1,101 @@
 "use client";
 
-import Link from "next/link";
-import { useEffect, useState } from "react";
-import { api, ApiError, DoctorRead } from "@/lib/api";
+import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
+import { useSearchParams } from "next/navigation";
+import { api, errorMessage, type DoctorRead, type HospitalRead, type SpecialtyRead } from "@/lib/api";
+import { DoctorCard, Empty, ErrorBox, Loading } from "../components/ui";
 
-export default function DoctorsPage() {
+function DoctorsInner() {
+  const search = useSearchParams();
   const [doctors, setDoctors] = useState<DoctorRead[]>([]);
+  const [specialties, setSpecialties] = useState<SpecialtyRead[]>([]);
+  const [hospitals, setHospitals] = useState<HospitalRead[]>([]);
+  const [query, setQuery] = useState("");
+  const [specialtyId, setSpecialtyId] = useState(search.get("specialty_id") ?? "");
+  const [hospitalId, setHospitalId] = useState(search.get("hospital_id") ?? "");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
 
-  useEffect(() => {
-    api
-      .listDoctors()
-      .then(setDoctors)
-      .catch((e) => setError(e instanceof ApiError ? e.message : "Failed to load doctors"))
-      .finally(() => setLoading(false));
-  }, []);
+  const load = useCallback(async () => {
+    setLoading(true); setError("");
+    try {
+      const [docs, specs, hosps] = await Promise.all([
+        api.listDoctors({ specialty_id: specialtyId || undefined, hospital_id: hospitalId || undefined }),
+        api.listSpecialties(),
+        api.listHospitals(),
+      ]);
+      setDoctors(docs); setSpecialties(specs); setHospitals(hosps);
+    } catch (e) { setError(errorMessage(e)); }
+    finally { setLoading(false); }
+  }, [specialtyId, hospitalId]);
+
+  useEffect(() => { load(); }, [load]);
+
+  const hospitalName = useMemo(() => new Map(hospitals.map((h) => [h.id, h.name])), [hospitals]);
+  const visible = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    const verified = doctors.filter((d) => d.is_verified && d.approval_status === "approved");
+    if (!q) return verified;
+    return verified.filter((d) =>
+      [d.full_name, d.qualification_text ?? "", hospitalName.get(d.hospital_id) ?? "",
+       ...d.specialties.map((s) => s.name)].join(" ").toLowerCase().includes(q));
+  }, [doctors, query, hospitalName]);
 
   return (
     <div>
-      <h1>Verified Doctors</h1>
+      <p className="eyebrow">Directory</p>
+      <h1>Verified doctors in Peshawar</h1>
       <p className="subtitle">
-        Only approved, verified profiles are listed. Missing information (fee, experience) is
-        shown as “not published” — it is never treated as a negative.
+        Only approved, PM&amp;DC-verified doctors are listed. Doctors still pending verification
+        stay hidden. Unpublished fees are shown as “not published” — never invented.
       </p>
-      {error && <p className="error">{error}</p>}
-      {loading && <p className="meta">Loading…</p>}
 
-      <div className="grid">
-        {doctors.map((d) => (
-          <div key={d.id} className="doctor-card">
-            <h3>{d.full_name}</h3>
-            {d.specialties.length > 0 && (
-              <p className="meta">
-                {d.specialties.map((s) => s.name).join(", ")}
-              </p>
-            )}
-            <p className="meta">
-              {d.years_experience != null ? `${d.years_experience} yrs experience` : "Experience not recorded"}
-              {d.consultation_fee != null ? ` · PKR ${d.consultation_fee}` : " · fee not published"}
-            </p>
-            {d.qualification_text && <p className="meta">{d.qualification_text}</p>}
-            <Link href={`/doctors/${d.id}`} className="btn secondary" style={{ marginTop: 8 }}>
-              View slots & book
-            </Link>
-          </div>
-        ))}
+      <div className="toolbar" role="search">
+        <label>Search by name, specialty or hospital
+          <input type="search" value={query} onChange={(e) => setQuery(e.target.value)}
+            placeholder="e.g. cardiology, ENT, Khyber…" aria-label="Search doctors" />
+        </label>
+        <label>Specialty
+          <select value={specialtyId} onChange={(e) => setSpecialtyId(e.target.value)} aria-label="Filter by specialty">
+            <option value="">All specialties</option>
+            {specialties.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+          </select>
+        </label>
+        <label>Hospital
+          <select value={hospitalId} onChange={(e) => setHospitalId(e.target.value)} aria-label="Filter by hospital">
+            <option value="">All hospitals</option>
+            {hospitals.map((h) => <option key={h.id} value={h.id}>{h.name}</option>)}
+          </select>
+        </label>
       </div>
-      {!loading && doctors.length === 0 && !error && (
-        <p className="meta">No approved doctors yet. Check back soon.</p>
+
+      {specialties.length > 0 && (
+        <div className="chips" aria-label="Quick specialty filters">
+          <button type="button" className={`chip ${!specialtyId ? "active" : ""}`} onClick={() => setSpecialtyId("")}>All</button>
+          {specialties.slice(0, 14).map((s) => (
+            <button key={s.id} type="button" className={`chip ${specialtyId === s.id ? "active" : ""}`}
+              onClick={() => setSpecialtyId(specialtyId === s.id ? "" : s.id)}>{s.name}</button>
+          ))}
+        </div>
       )}
+
+      {error && <ErrorBox message={error} onRetry={load} />}
+      {loading && <Loading label="Loading verified doctors…" />}
+      {!loading && !error && (
+        <p className="meta" role="status">{visible.length} verified doctor{visible.length === 1 ? "" : "s"} found.</p>
+      )}
+      {!loading && !error && visible.length === 0 && (
+        <Empty title="No verified doctors match">
+          <p>Try a different specialty or hospital. Some specialties may have no verified doctor yet — we show that honestly instead of listing unverified profiles.</p>
+        </Empty>
+      )}
+      <div className="grid">
+        {visible.map((d) => <DoctorCard key={d.id} doctor={d} hospitalName={hospitalName.get(d.hospital_id)} />)}
+      </div>
     </div>
   );
+}
+
+export default function DoctorsPage() {
+  return <Suspense fallback={<Loading label="Loading doctors…" />}><DoctorsInner /></Suspense>;
 }

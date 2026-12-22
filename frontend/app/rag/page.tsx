@@ -1,87 +1,98 @@
 "use client";
 
-import Link from "next/link";
 import { useEffect, useState } from "react";
-import { api, ApiError, getToken } from "@/lib/api";
+import { api, errorMessage, getToken, isAuthError, type RagAnswer } from "@/lib/api";
+import { ErrorBox, LoginPrompt } from "../components/ui";
+
+const EXAMPLES = [
+  "What should I bring to my first cardiology visit?",
+  "How can I prepare for a blood pressure check?",
+  "What are general warning signs that need urgent care?",
+];
 
 export default function RagPage() {
   const [question, setQuestion] = useState("");
-  const [answer, setAnswer] = useState<{ answer: string; citations: any[] } | null>(null);
+  const [answer, setAnswer] = useState<RagAnswer | null>(null);
   const [error, setError] = useState("");
   const [needsLogin, setNeedsLogin] = useState(false);
   const [loading, setLoading] = useState(false);
 
-  // Read localStorage only after mount so SSR and client render agree
-  // (calling getToken() during render caused a hydration mismatch).
-  useEffect(() => {
-    if (!getToken()) setNeedsLogin(true);
-  }, []);
+  useEffect(() => { if (!getToken()) setNeedsLogin(true); }, []);
 
   async function ask() {
-    setError("");
-    setAnswer(null);
-    if (!getToken()) {
-      setNeedsLogin(true);
-      return;
-    }
+    setError(""); setAnswer(null);
+    if (!getToken()) { setNeedsLogin(true); return; }
     setLoading(true);
-    try {
-      setAnswer(await api.ask(question));
-    } catch (e) {
-      if (e instanceof ApiError && e.status === 401) setNeedsLogin(true);
-      else setError(e instanceof Error ? e.message : "Ask failed — please try again");
-    } finally {
-      setLoading(false);
-    }
+    try { setAnswer(await api.ask(question.trim())); }
+    catch (e) {
+      if (isAuthError(e)) setNeedsLogin(true);
+      else setError(errorMessage(e));
+    } finally { setLoading(false); }
   }
+
+  const refused = answer?.scope_guard === "refused";
 
   return (
     <div>
-      <h1>Health Information</h1>
+      <p className="eyebrow">Curated sources, cited answers</p>
+      <h1>Health information</h1>
       <p className="subtitle">
-        General health information from our curated knowledge base — with sources you can check.
-        Not a diagnosis.
+        General health information retrieved from a curated knowledge base, with sources shown for
+        every answer. This is education only — not a diagnosis, prescription, or treatment plan.
       </p>
 
       <div className="card">
-        <input
-          type="text"
-          value={question}
+        <label className="field" htmlFor="question" style={{ marginTop: 0 }}>Ask a general health question</label>
+        <textarea id="question" value={question} maxLength={1000} style={{ minHeight: 84 }}
           onChange={(e) => setQuestion(e.target.value)}
-          placeholder="e.g. What fever temperature warrants medical evaluation?"
-        />
-        <div style={{ marginTop: 12 }}>
-          <button className="btn" onClick={ask} disabled={loading || question.trim().length < 3}>
+          placeholder="e.g. What should I bring to my first doctor visit?"
+          aria-describedby="question-hint" />
+        <p className="field-hint" id="question-hint">
+          Questions asking for a diagnosis, medicine, or dose are refused by design. {question.length}/1000
+        </p>
+        <div className="example-row">
+          {EXAMPLES.map((ex) => (
+            <button key={ex} type="button" className="chip" onClick={() => setQuestion(ex)}>{ex}</button>
+          ))}
+        </div>
+        <div className="form-actions">
+          <button type="button" className="btn" onClick={ask} disabled={loading || question.trim().length < 3}>
             {loading ? "Finding answer…" : "Ask"}
           </button>
         </div>
-        {needsLogin && (
-          <div className="banner info" style={{ marginTop: 12 }}>
-            Please <Link href="/login">log in</Link> to ask questions. Demo account:{" "}
-            <code>patient@example.com</code> / <code>Patient1234!</code>
-          </div>
-        )}
-        {error && <p className="error">{error}</p>}
+        {needsLogin && <LoginPrompt what="ask health-information questions" />}
+        {error && <ErrorBox message={error} onRetry={ask} />}
       </div>
 
       {answer && (
-        <div className="card">
-          <h2 style={{ color: "var(--teal-dark)", fontSize: 18 }}>Answer</h2>
-          <p style={{ marginBottom: 12 }}>{answer.answer}</p>
-          <div className="banner info">
-            This answer was composed strictly from curated sources — not raw AI memory.
+        <section className="card" aria-live="polite" aria-label="Health information answer">
+          <div className="badge-row">
+            <span className="badge">Mock Mode — extractive answer</span>
+            {refused && <span className="badge cancelled">Out of scope</span>}
           </div>
-          {answer.citations.length > 0 && (
+          <h2>{refused ? "I can't help with that request" : "Answer"}</h2>
+          <p style={{ margin: "10px 0" }}>{answer.answer}</p>
+          {!refused && (
+            <div className="banner">
+              Composed only from retrieved curated sources, not from AI memory. Always confirm
+              personal medical decisions with a qualified doctor.
+            </div>
+          )}
+          {answer.citations.length > 0 ? (
             <>
-              <h3 style={{ margin: "12px 0 8px", color: "var(--teal-dark)" }}>Sources</h3>
+              <h3 style={{ margin: "16px 0 6px" }}>Sources</h3>
               {answer.citations.map((c, i) => (
-                <div key={i} className="citation">
-                  {i + 1}. {c.source_label} · {c.document_title} (relevance {c.similarity.toFixed(2)})
+                <div key={`${c.source_label}-${i}`} className="citation">
+                  <strong>[{i + 1}] {c.document_title}</strong>
+                  <br />{c.source_label}
+                  {typeof c.similarity === "number" ? ` · relevance ${c.similarity.toFixed(2)}` : ""}
                 </div>
               ))}
             </>
+          ) : !refused && (
+            <p className="meta">No source passages matched strongly enough, so no citation is shown rather than inventing one.</p>
           )}
-        </div>
+        </section>
       )}
     </div>
   );

@@ -91,7 +91,7 @@ def book_appointment(payload: AppointmentCreate, user: User = Depends(get_curren
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Cannot book a slot in the past")
 
     doctor = db.get(Doctor, slot.doctor_id)
-    if doctor is None or doctor.approval_status != "approved":
+    if doctor is None or doctor.approval_status != "approved" or not doctor.is_verified:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Doctor is not currently bookable")
 
     patient = _get_or_create_patient(db, user)
