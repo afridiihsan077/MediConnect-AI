@@ -1,0 +1,32 @@
+# Render Blueprint — MediConnect AI backend (FastAPI)
+# In Render: New + → Blueprint → connect the GitHub repo → it reads this file.
+# Then set the secret env vars marked sync:false in the dashboard.
+services:
+  - type: web
+    name: mediconnect-backend
+    runtime: python
+    rootDir: backend
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /api/health
+    envVars:
+      - key: ENVIRONMENT
+        value: production
+      - key: AUTO_CREATE_SCHEMA
+        value: "true"
+      - key: AI_MOCK_MODE
+        value: "true"
+      - key: SECRET_KEY
+        sync: false        # set a long random string in the dashboard
+      - key: POSTGRES_HOST
+        sync: false        # from your Neon/Supabase Postgres (see DEPLOY_PRODUCTION.md)
+      - key: POSTGRES_PORT
+        value: "5432"
+      - key: POSTGRES_USER
+        sync: false
+      - key: POSTGRES_PASSWORD
+        sync: false
+      - key: POSTGRES_DB
+        sync: false
+      - key: FRONTEND_ORIGINS
+        sync: false        # e.g. https://mediconnect-ai.vercel.app (set after the frontend deploys; localhost is not needed in prod)
