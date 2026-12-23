@@ -2,7 +2,7 @@
 from app.core.security import ROLE_PATIENT, ROLE_SUPER_ADMIN
 from app.services.ranking import rank_doctors
 from app.services.symptoms import MockSymptomProvider, detect_emergency
-from tests.test_hospitals_doctors import _create_hospital, _link_staff_to_hospital, _login, _register
+from tests.test_hospitals_doctors import _create_hospital, _link_staff_to_hospital, _login, _mark_doctor_verified, _register
 
 
 def test_ranking_deterministic_and_missing_data_not_negative():
@@ -85,7 +85,9 @@ def test_symptoms_analyze_endpoint(client):
     client.post("/api/v1/auth/register", json={"email": "dr-skin@example.test", "password": "p1234567", "full_name": "Dr. Skin", "specialty_ids": [spec["id"]], "primary_specialty_id": spec["id"]}, headers=staff)
     r = client.post("/api/v1/doctors", json={"email": "dr-skin@example.test", "password": "p1234567", "full_name": "Dr. Skin", "specialty_ids": [spec["id"]], "primary_specialty_id": spec["id"]}, headers=staff)
     doctor = r.json()
-    client.patch(f"/api/v1/doctors/{doctor['id']}/status", json={"approval_status": "approved"}, headers=admin)
+    if "id" in doctor:
+        _mark_doctor_verified(doctor["id"])
+        client.patch(f"/api/v1/doctors/{doctor['id']}/status", json={"approval_status": "approved"}, headers=admin)
 
     patient = _register(client, "patient-sx@example.com", ROLE_PATIENT)
     r = client.post(
@@ -124,6 +126,8 @@ def test_symptoms_emergency_path(client):
     body = r.json()
     assert body["emergency_flag"] is True
     assert "emergency" in body["rationale"].lower()
+    # Emergency stops routine booking: no doctors suggested
+    assert body["suggested_doctors"] == []
 
 
 def test_unverified_doctor_excluded_from_symptom_suggestions(client):

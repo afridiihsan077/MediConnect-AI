@@ -7,6 +7,7 @@ Double-booking is prevented by two layers:
 import secrets
 import uuid
 from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import select
@@ -16,11 +17,21 @@ from app.api.deps import get_current_user
 from app.db.session import get_db
 from app.models.audit import ACTION_APPOINTMENT_BOOK, ACTION_APPOINTMENT_CANCEL, record_audit
 from app.models.doctor import Doctor
+from app.models.hospital import Hospital
 from app.models.scheduling import Appointment, Patient, TimeSlot
 from app.models.user import User, UserRole
 from app.schemas.scheduling import AppointmentCancel, AppointmentCreate, AppointmentRead, SlotRead
 
 router = APIRouter(prefix="/appointments", tags=["appointments"])
+
+# Slots store Peshawar wall-clock date/time (no offset), so "past" must be
+# judged in Asia/Karachi — not UTC, which lags five hours behind.
+LOCAL_TZ = ZoneInfo("Asia/Karachi")
+
+
+def _slot_has_passed(slot: TimeSlot) -> bool:
+    slot_start = datetime.combine(slot.slot_date, slot.start_time, tzinfo=LOCAL_TZ)
+    return slot_start <= datetime.now(LOCAL_TZ)
 
 
 def _reference_code() -> str:
@@ -35,6 +46,21 @@ def _get_or_create_patient(db: Session, user: User) -> Patient:
         db.add(patient)
         db.flush()
     return patient
+
+
+def _to_read(db: Session, appointment: Appointment) -> AppointmentRead:
+    """Appointment plus joined doctor/hospital/slot display fields."""
+    doctor = db.get(Doctor, appointment.doctor_id)
+    hospital = db.get(Hospital, appointment.hospital_id)
+    slot = db.get(TimeSlot, appointment.time_slot_id)
+    read = AppointmentRead.model_validate(appointment)
+    read.doctor_name = doctor.full_name if doctor else None
+    read.hospital_name = hospital.name if hospital else None
+    if slot is not None:
+        read.slot_date = slot.slot_date
+        read.slot_start_time = slot.start_time
+        read.slot_end_time = slot.end_time
+    return read
 
 
 def _slot_visible_to(user: User, slot: TimeSlot) -> bool:
@@ -56,6 +82,11 @@ def list_slots(
     except ValueError:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid date; use YYYY-MM-DD")
 
+    if user.role == UserRole.PATIENT:
+        doctor = db.get(Doctor, doctor_id)
+        if doctor is None or doctor.approval_status != "approved" or not doctor.is_verified:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Doctor not found")
+
     stmt = (
         select(TimeSlot)
         .where(TimeSlot.doctor_id == doctor_id, TimeSlot.slot_date == slot_date)
@@ -63,7 +94,7 @@ def list_slots(
     )
     slots = list(db.scalars(stmt))
     if user.role == UserRole.PATIENT:
-        slots = [s for s in slots if s.status == "available"]
+        slots = [s for s in slots if s.status == "available" and not _slot_has_passed(s)]
     return slots
 
 
@@ -87,7 +118,7 @@ def book_appointment(payload: AppointmentCreate, user: User = Depends(get_curren
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Time slot not found")
     if slot.status != "available":
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Slot is no longer available")
-    if slot.slot_date < datetime.now(timezone.utc).date():
+    if _slot_has_passed(slot):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Cannot book a slot in the past")
 
     doctor = db.get(Doctor, slot.doctor_id)
@@ -119,7 +150,7 @@ def book_appointment(payload: AppointmentCreate, user: User = Depends(get_curren
                  entity_id=appointment.id, hospital_id=slot.hospital_id,
                  detail={"reference_code": appointment.reference_code, "booked_by": "patient"})
     db.commit()
-    return appointment
+    return _to_read(db, appointment)
 
 
 @router.post("/{appointment_id}/cancel", response_model=AppointmentRead)
@@ -157,7 +188,7 @@ def cancel_appointment(
                  entity_id=appointment.id, hospital_id=appointment.hospital_id,
                  detail={"cancelled_by": user.role.value if hasattr(user.role, "value") else str(user.role)})
     db.commit()
-    return appointment
+    return _to_read(db, appointment)
 
 
 @router.get("", response_model=list[AppointmentRead])
@@ -181,4 +212,4 @@ def my_appointments(user: User = Depends(get_current_user), db: Session = Depend
     else:
         stmt = select(Appointment)
 
-    return list(db.scalars(stmt.order_by(Appointment.booked_at.desc())))
+    return [_to_read(db, a) for a in db.scalars(stmt.order_by(Appointment.booked_at.desc()))]

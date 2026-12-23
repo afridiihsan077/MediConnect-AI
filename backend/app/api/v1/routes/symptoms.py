@@ -157,5 +157,6 @@ def analyze_symptoms(
         followup_questions=result.followup_questions,
         mode=result.mode,
         guidance=GUIDANCE,
-        suggested_doctors=_suggest_doctors(db, result.primary_specialty),
+        # Emergency red flags stop routine booking: never suggest doctors.
+        suggested_doctors=[] if (emergency or result.emergency_flag) else _suggest_doctors(db, result.primary_specialty),
     )

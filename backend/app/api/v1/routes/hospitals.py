@@ -5,12 +5,12 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.api.deps import require_roles
+from app.api.deps import get_optional_user, require_roles
 from app.db.session import get_db
 from app.models.audit import ACTION_HOSPITAL_APPROVE, ACTION_HOSPITAL_REJECT, record_audit
 from app.models.doctor import Doctor, DoctorSpecialty
 from app.models.hospital import Hospital
-from app.models.user import User
+from app.models.user import User, UserRole
 from app.schemas.hospital import HospitalCreate, HospitalRead, HospitalStatusUpdate
 
 router = APIRouter(prefix="/hospitals", tags=["hospitals"])
@@ -34,14 +34,18 @@ def search_hospitals(
     area: str | None = Query(default=None, max_length=120),
     specialty_id: uuid.UUID | None = Query(default=None),
     include_pending: bool = Query(default=False),
-    _admin: User | None = Depends(
-        # Pending rows are internal; exposing them requires super_admin.
-        # Implemented as a soft check below to keep the endpoint public-friendly.
-        lambda: None
-    ),
+    viewer: User | None = Depends(get_optional_user),
     db: Session = Depends(get_db),
 ):
-    """Public hospital search (FR-5.2). Only approved hospitals are listed."""
+    """Public hospital search (FR-5.2). Only approved hospitals are listed.
+
+    include_pending=true exposes internal pending rows and is super_admin-only.
+    """
+    if include_pending and (viewer is None or viewer.role != UserRole.SUPER_ADMIN):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="include_pending requires super_admin",
+        )
     stmt = select(Hospital).order_by(Hospital.name)
     if not include_pending:
         stmt = stmt.where(Hospital.approval_status == "approved")
@@ -52,7 +56,7 @@ def search_hospitals(
     if specialty_id is not None:
         stmt = (
             stmt.join(Doctor, Doctor.hospital_id == Hospital.id)
-            .where(Doctor.approval_status == "approved")
+            .where(Doctor.approval_status == "approved", Doctor.is_verified.is_(True))
             .join(DoctorSpecialty, DoctorSpecialty.doctor_id == Doctor.id)
             .where(DoctorSpecialty.specialty_id == specialty_id)
             .distinct()

@@ -74,7 +74,7 @@ export default function DashboardPage() {
             ? <p className="meta">No bookings yet.</p>
             : recent.map((a) => (
               <p key={a.id} className="meta">
-                <strong>{a.reference_code}</strong> · {a.status} · booked {formatDate(a.booked_at)}
+                <strong>{a.reference_code}</strong> · {a.status}{a.doctor_name ? ` · ${a.doctor_name}` : ""}{a.slot_date ? ` · visit ${formatDate(a.slot_date)}${a.slot_start_time ? ` ${a.slot_start_time.slice(0, 5)}` : ""}` : ` · booked ${formatDate(a.booked_at)}`}
               </p>
             ))}
           <div className="spacer" />

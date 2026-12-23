@@ -7,7 +7,7 @@ from app.api.deps import get_current_user
 from app.core.security import create_access_token, create_refresh_token, decode_token, hash_password, verify_password
 from app.db.session import get_db
 from app.models.audit import ACTION_LOGIN, ACTION_LOGIN_FAILED, ACTION_REGISTER, record_audit
-from app.models.user import User
+from app.models.user import User, UserRole
 from app.schemas.user import LoginRequest, RefreshRequest, TokenPair, UserCreate, UserRead
 
 router = APIRouter(prefix="/auth", tags=["auth"])
@@ -15,7 +15,11 @@ router = APIRouter(prefix="/auth", tags=["auth"])
 
 @router.post("/register", response_model=UserRead, status_code=status.HTTP_201_CREATED)
 def register(payload: UserCreate, db: Session = Depends(get_db)):
-    """Self-service registration. New accounts are patients unless invited otherwise."""
+    """Self-service registration. New accounts are always patients;
+
+    any client-supplied role is ignored. Staff/doctor/admin accounts are
+    created through seed or admin flows only.
+    """
     existing = db.scalar(select(User).where(User.email == payload.email))
     if existing is not None:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Email already registered")
@@ -24,7 +28,7 @@ def register(payload: UserCreate, db: Session = Depends(get_db)):
         hashed_password=hash_password(payload.password),
         full_name=payload.full_name,
         phone=payload.phone,
-        role=payload.role,
+        role=UserRole.PATIENT,
     )
     db.add(user)
     db.commit()

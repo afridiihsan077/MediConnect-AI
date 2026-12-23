@@ -105,16 +105,23 @@ function AppointmentsInner() {
               <span className={`badge ${a.status === "booked" ? "booked" : "cancelled"}`}>{a.status}</span>{" "}
               <span className="badge demo">Demo slot</span>
               <p style={{ marginTop: 8 }}>
-                <strong>{doctor ? doctor.full_name : "Doctor"}</strong>
+                <strong>{a.doctor_name ?? doctor?.full_name ?? "Doctor"}</strong>
                 {doctor?.specialties[0] ? ` · ${doctor.specialties[0].name}` : ""}
-                {hospital ? ` · ${hospital.name}` : ""}
+                {(a.hospital_name ?? hospital?.name) ? ` · ${a.hospital_name ?? hospital?.name}` : ""}
               </p>
+              {a.slot_date && (
+                <p className="meta">
+                  Visit: {formatDate(a.slot_date)}
+                  {a.slot_start_time ? ` · ${a.slot_start_time.slice(0, 5)}` : ""}
+                  {a.slot_end_time ? `–${a.slot_end_time.slice(0, 5)}` : ""}
+                </p>
+              )}
               <p className="meta">Booked on {formatDate(a.booked_at)}</p>
               {a.reason_note && <p className="meta">Reason: {a.reason_note}</p>}
               {a.status === "cancelled" && a.cancellation_reason && (
                 <p className="meta">Cancellation: {a.cancellation_reason}</p>
               )}
-              {!doctor && (
+              {!doctor && !a.doctor_name && (
                 <p className="meta">Doctor details are not in the public verified list, so only the reference is shown.</p>
               )}
             </div>

@@ -88,6 +88,8 @@ export interface AppointmentRead {
   time_slot_id: string; status: string; booked_by: string;
   reason_note: string | null; reference_code: string; booked_at: string;
   cancelled_at: string | null; cancellation_reason: string | null;
+  doctor_name: string | null; hospital_name: string | null;
+  slot_date: string | null; slot_start_time: string | null; slot_end_time: string | null;
 }
 export interface SuggestedDoctor {
   doctor_id: string; full_name: string; specialty: string;
@@ -114,7 +116,7 @@ function qs(params: Record<string, string | undefined>): string {
 
 export const api = {
   register: (body: { email: string; password: string; full_name: string; phone?: string | null }) =>
-    request<UserRead>("/api/v1/auth/register", { method: "POST", body: JSON.stringify({ ...body, role: "patient" }) }),
+    request<UserRead>("/api/v1/auth/register", { method: "POST", body: JSON.stringify(body) /* backend always creates a patient account */ }),
   login: async (email: string, password: string) => {
     const data = await request<TokenPair>("/api/v1/auth/login", {
       method: "POST", body: JSON.stringify({ email, password }),

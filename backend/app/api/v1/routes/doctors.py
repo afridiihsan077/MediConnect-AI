@@ -160,11 +160,19 @@ def set_doctor_status(
     _admin: User = Depends(is_super_admin),
     db: Session = Depends(get_db),
 ):
-    """Super Admin approves/rejects a doctor; approval also marks the profile verified."""
+    """Super Admin approves/rejects a doctor.
+
+    Approval is NOT PM&DC verification: is_verified is set only by the
+    verified-data import after a PM&DC check, so an unverified doctor
+    cannot be approved into public visibility.
+    """
     doctor = _load_doctor(db, doctor_id)
+    if payload.approval_status == "approved" and not doctor.is_verified:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Doctor is not PM&DC-verified; approval cannot mark them verified",
+        )
     doctor.approval_status = payload.approval_status
-    if payload.approval_status == "approved":
-        doctor.is_verified = True
     db.commit()
     record_audit(
         db,

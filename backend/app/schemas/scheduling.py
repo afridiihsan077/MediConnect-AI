@@ -86,3 +86,11 @@ class AppointmentRead(BaseModel):
     booked_at: datetime
     cancelled_at: datetime | None
     cancellation_reason: str | None
+    # Joined display fields, populated by the appointments routes so a
+    # patient can see who/where/when without extra public-list lookups
+    # (which fail if the doctor later leaves the verified public list).
+    doctor_name: str | None = None
+    hospital_name: str | None = None
+    slot_date: date | None = None
+    slot_start_time: time | None = None
+    slot_end_time: time | None = None

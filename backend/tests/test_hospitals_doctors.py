@@ -8,13 +8,42 @@ from app.core.security import ROLE_HOSPITAL_STAFF, ROLE_PATIENT, ROLE_SUPER_ADMI
 
 
 def _register(client, email, role, name="Test User"):
+    """Register through the public API (always a patient), then promote in DB.
+
+    Production registration ignores any client-supplied role, so tests that
+    need admin/staff accounts promote the row directly — like the seed script.
+    """
     r = client.post(
         "/api/v1/auth/register",
-        json={"email": email, "password": "strong-pass-123", "full_name": name, "role": role},
+        json={"email": email, "password": "strong-pass-123", "full_name": name},
     )
     assert r.status_code == 201, r.text
+    assert r.json()["role"] == ROLE_PATIENT
+    if role != ROLE_PATIENT:
+        from app.models.user import User, UserRole
+        from tests.conftest import TestSession
+
+        session = TestSession()
+        user = session.scalar(select(User).where(User.email == email))
+        user.role = UserRole(role)
+        session.commit()
+        session.close()
     login = client.post("/api/v1/auth/login", json={"email": email, "password": "strong-pass-123"})
     return {"Authorization": f"Bearer {login.json()['access_token']}"}
+
+
+def _mark_doctor_verified(doctor_id: str) -> None:
+    """Simulate a PM&DC check result (import sets is_verified, approval does not)."""
+    import uuid as _uuid
+
+    from app.models.doctor import Doctor
+    from tests.conftest import TestSession
+
+    session = TestSession()
+    doctor = session.get(Doctor, _uuid.UUID(doctor_id))
+    doctor.is_verified = True
+    session.commit()
+    session.close()
 
 
 def _create_hospital(client, admin_headers, name="Mock City Hospital — synthetic data"):
@@ -35,8 +64,11 @@ def _link_staff_to_hospital(email: str, hospital_id: str) -> None:
     from app.models.user import User
     from tests.conftest import TestSession
 
+    from app.models.user import UserRole
+
     session = TestSession()
     su = session.scalar(select(User).where(User.email == email))
+    su.role = UserRole.HOSPITAL_STAFF
     session.add(HospitalStaff(user_id=su.id, hospital_id=_uuid.UUID(hospital_id)))
     session.commit()
     session.close()
@@ -116,7 +148,12 @@ def test_staff_creates_doctor_and_public_visibility(client):
     r = client.get(f"/api/v1/doctors/{doctor['id']}", headers=patient)
     assert r.status_code == 404
 
-    # Admin approves → is_verified flips to true
+    # Approval must NOT fabricate PM&DC verification
+    r = client.patch(f"/api/v1/doctors/{doctor['id']}/status", json={"approval_status": "approved"}, headers=admin)
+    assert r.status_code == 400, r.text
+
+    # After a PM&DC check marks the doctor verified, admin approval succeeds
+    _mark_doctor_verified(doctor["id"])
     r = client.patch(f"/api/v1/doctors/{doctor['id']}/status", json={"approval_status": "approved"}, headers=admin)
     assert r.status_code == 200 and r.json()["is_verified"] is True
 
@@ -281,3 +318,19 @@ def test_import_never_auto_approves_unverified_doctor(db_session, tmp_path):
     ver = db_session.scalar(select(Doctor).where(Doctor.full_name == "Dr. Verified Import"))
     assert unv is not None and unv.is_verified is False and unv.approval_status == "pending"
     assert ver is not None and ver.is_verified is True and ver.approval_status == "approved"
+
+
+def test_include_pending_requires_super_admin(client):
+    """Regression: pending hospitals are internal, not public via a query flag."""
+    admin = _register(client, "admin-pending@example.com", ROLE_SUPER_ADMIN)
+    patient = _register(client, "patient-pending@example.com", ROLE_PATIENT)
+    hospital = _create_hospital(client, admin, name="Pending Only — synthetic")
+
+    assert client.get("/api/v1/hospitals", params={"include_pending": True}).status_code == 403
+    assert (
+        client.get("/api/v1/hospitals", params={"include_pending": True}, headers=patient).status_code
+        == 403
+    )
+    r = client.get("/api/v1/hospitals", params={"include_pending": True}, headers=admin)
+    assert r.status_code == 200
+    assert any(h["id"] == hospital["id"] for h in r.json())

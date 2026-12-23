@@ -44,3 +44,19 @@ def test_wrong_password_rejected(client):
 
 def test_me_requires_token(client):
     assert client.get("/api/v1/auth/me").status_code == 401
+
+
+def test_register_cannot_self_assign_privileged_role(client):
+    """Regression: client-supplied role must be ignored (always patient)."""
+    for i, role in enumerate(["super_admin", "hospital_staff", "doctor"]):
+        r = client.post(
+            "/api/v1/auth/register",
+            json={
+                "email": f"wannabe-{i}@example.com",
+                "password": "strong-pass-123",
+                "full_name": "Wannabe",
+                "role": role,
+            },
+        )
+        assert r.status_code == 201, r.text
+        assert r.json()["role"] == ROLE_PATIENT

@@ -12,7 +12,8 @@ class UserCreate(BaseModel):
     password: str = Field(min_length=8, max_length=128)
     full_name: str = Field(min_length=1, max_length=255)
     phone: str | None = Field(default=None, max_length=32)
-    role: UserRole = UserRole.PATIENT  # registration is patient/self-service by default
+    # No role field: self-service registration is always a patient account.
+    # Privileged roles are created only by seed/admin flows, never by the client.
 
 
 class UserRead(BaseModel):

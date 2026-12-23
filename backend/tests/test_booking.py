@@ -5,7 +5,7 @@ from datetime import date, timedelta
 from sqlalchemy import select
 
 from app.core.security import ROLE_HOSPITAL_STAFF, ROLE_PATIENT, ROLE_SUPER_ADMIN
-from tests.test_hospitals_doctors import _create_hospital, _link_staff_to_hospital, _login, _register
+from tests.test_hospitals_doctors import _create_hospital, _link_staff_to_hospital, _login, _mark_doctor_verified, _register
 
 
 def _setup_doctor_with_slots(client, tag: str):
@@ -26,6 +26,7 @@ def _setup_doctor_with_slots(client, tag: str):
         json={"email": f"dr-{tag}@example.test", "password": "doctor-pass-123", "full_name": f"Dr. {tag}"},
         headers=staff,
     ).json()
+    _mark_doctor_verified(doctor["id"])
     client.patch(f"/api/v1/doctors/{doctor['id']}/status", json={"approval_status": "approved"}, headers=admin)
 
     # Monday morning schedule
@@ -79,6 +80,12 @@ def test_book_cancel_rebook_flow(client):
     appt = r.json()
     assert appt["status"] == "booked"
     assert appt["reference_code"].startswith("MC-")
+    # Joined display fields: patient sees who/where/when, not just IDs
+    assert appt["doctor_name"] == "Dr. flow"
+    assert appt["hospital_name"] == "Booking flow — synthetic"
+    assert appt["slot_date"] == ctx["next_monday"]
+    assert appt["slot_start_time"] == "09:00:00"
+    assert appt["slot_end_time"] == "09:30:00"
 
     # Slot no longer available to other patients
     r = client.get("/api/v1/appointments/slots", params={"doctor_id": ctx["doctor"]["id"], "day": ctx["next_monday"]}, headers=patient)
@@ -91,7 +98,10 @@ def test_book_cancel_rebook_flow(client):
 
     # Patient sees their appointment
     r = client.get("/api/v1/appointments", headers=patient)
-    assert any(a["id"] == appt["id"] for a in r.json())
+    mine = [a for a in r.json() if a["id"] == appt["id"]]
+    assert len(mine) == 1
+    assert mine[0]["doctor_name"] == "Dr. flow"
+    assert mine[0]["slot_date"] == ctx["next_monday"]
 
     # Cancel → slot returns to available
     r = client.post(f"/api/v1/appointments/{appt['id']}/cancel", json={"reason": "feeling better"}, headers=patient)
@@ -133,6 +143,47 @@ def test_staff_cannot_book_and_past_date_rejected(client):
 
     patient = _register(client, "patient-authz@example.com", ROLE_PATIENT)
     r = client.post("/api/v1/appointments", json={"time_slot_id": str(past_id)}, headers=patient)
+    assert r.status_code == 400
+
+
+def test_earlier_today_slot_not_listed_or_bookable(client):
+    """A slot earlier today (Asia/Karachi wall-clock) is already past.
+
+    Regression: the past check compared only the UTC date, so this
+    morning's slots stayed listed and bookable all afternoon.
+    """
+    from datetime import datetime, time
+    from zoneinfo import ZoneInfo
+
+    from app.models.scheduling import TimeSlot
+    from tests.conftest import TestSession
+
+    ctx = _setup_doctor_with_slots(client, "todaypast")
+    today_local = datetime.now(ZoneInfo("Asia/Karachi")).date()
+
+    session = TestSession()
+    early_slot = TimeSlot(
+        doctor_id=__import__("uuid").UUID(ctx["doctor"]["id"]),
+        hospital_id=__import__("uuid").UUID(ctx["doctor"]["hospital_id"]),
+        slot_date=today_local,
+        start_time=time(0, 0),
+        end_time=time(0, 30),
+    )
+    session.add(early_slot)
+    session.commit()
+    early_id = str(early_slot.id)
+    session.close()
+
+    patient = _register(client, "patient-todaypast@example.com", ROLE_PATIENT)
+    r = client.get(
+        "/api/v1/appointments/slots",
+        params={"doctor_id": ctx["doctor"]["id"], "day": str(today_local)},
+        headers=patient,
+    )
+    assert r.status_code == 200
+    assert all(s["id"] != early_id for s in r.json())
+
+    r = client.post("/api/v1/appointments", json={"time_slot_id": early_id}, headers=patient)
     assert r.status_code == 400
 
 
