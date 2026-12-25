@@ -203,3 +203,70 @@ def test_keyword_specialty_map_uses_canonical_routing_catalogue():
     for _keywords, specialty in KEYWORD_SPECIALTIES_LOOP() if False else KEYWORD_SPECIALTY_MAP:
         assert specialty in ROUTING_SPECIALTIES, f"{specialty} missing from ROUTING_SPECIALTIES"
         assert specialty not in DIRECTORY_ONLY_SPECIALTIES, f"{specialty} must not be directory_only"
+
+
+def test_fever_headache_body_pain_weakness_is_general_medicine():
+    from app.services.symptoms import MockSymptomProvider, detect_emergency
+    text = "I have had a fever for three days, along with headache, body pain, and weakness."
+    flagged, hits = detect_emergency(text)
+    assert flagged is False
+    result = MockSymptomProvider().analyze(text, emergency_hits=hits)
+    assert result.primary_specialty == "General Medicine"
+
+
+def test_one_sided_weakness_speech_difficulty_is_emergency():
+    from app.services.symptoms import detect_emergency
+    flagged, hits = detect_emergency("sudden one-sided weakness and speech difficulty")
+    assert flagged is True
+    assert "possible stroke signs" in hits
+
+
+def test_child_fever_cough_is_pediatrics():
+    from app.services.symptoms import MockSymptomProvider
+    text = "My five-year-old child has had a fever and cough for two days and is not eating properly."
+    result = MockSymptomProvider().analyze(text, emergency_hits=[])
+    assert result.primary_specialty == "Pediatrics"
+
+
+def test_child_cases_route_to_pediatrics():
+    from app.services.symptoms import MockSymptomProvider, detect_emergency
+    provider = MockSymptomProvider()
+    for text in [
+        "My 8-year-old child has stomach pain",
+        "My 3-year-old toddler has a skin rash",
+        "My 10-year-old kid has ear pain",
+    ]:
+        assert provider.analyze(text, emergency_hits=[]).primary_specialty == "Pediatrics", text
+    flagged, hits = detect_emergency("My child has severe difficulty breathing")
+    assert flagged is True
+
+
+def test_twenty_example_cases():
+    from app.services.symptoms import MockSymptomProvider, detect_emergency
+    cases = [
+        ("General Medicine", "I have had a fever for three days, along with headache, body pain, and weakness."),
+        ("General Medicine", "I have a runny nose, sneezing, mild fever, sore throat, and body aches."),
+        ("Gastroenterology", "I experience stomach pain after eating meals. I also feel nauseous and sometimes vomit."),
+        ("Gastroenterology", "I have been experiencing bloating, constipation, and difficulty passing stool for several days."),
+        ("Dermatology", "I have red, itchy rashes on both arms and legs. The itching becomes worse at night."),
+        ("Dermatology", "I have persistent acne and painful pimples on my face, especially around my cheeks and forehead."),
+        ("Cardiology", "My heart sometimes beats very fast, especially when I walk or climb stairs. I also feel tired."),
+        ("Cardiology", "I sometimes experience headaches and dizziness. I am also concerned that my blood pressure may be high."),
+        ("Ophthalmology", "My eyes are red, itchy, and watery. I also experience blurred vision occasionally."),
+        ("Ophthalmology", "I have pain in my right eye, sensitivity to bright light, and difficulty focusing on objects."),
+        ("ENT", "I have a sore throat, difficulty swallowing, and pain when drinking water."),
+        ("ENT", "I have pain in my left ear, a feeling of blockage, and reduced hearing."),
+        ("Orthopedics", "I have lower back pain that becomes worse when sitting for long periods or bending forward."),
+        ("Orthopedics", "My right knee hurts when I walk, climb stairs, or stand for a long time."),
+        ("Psychiatry", "I have been feeling anxious and stressed for several weeks. I find it difficult to sleep and concentrate."),
+        ("Psychiatry", "I have been feeling sad, emotionally exhausted, and uninterested in activities I previously enjoyed."),
+        ("Pediatrics", "My five-year-old child has had a fever and cough for two days and is not eating properly."),
+        ("Gynecology", "I have irregular menstrual periods and lower abdominal pain."),
+        ("EMERGENCY", "I have severe chest pain, difficulty breathing, and feel like I might faint."),
+        ("EMERGENCY", "My face suddenly feels weak on one side, and I am having difficulty speaking clearly."),
+    ]
+    provider = MockSymptomProvider()
+    for expected, text in cases:
+        flagged, hits = detect_emergency(text)
+        got = "EMERGENCY" if flagged else provider.analyze(text, emergency_hits=hits).primary_specialty
+        assert got == expected, f"{text!r}: expected {expected}, got {got}"

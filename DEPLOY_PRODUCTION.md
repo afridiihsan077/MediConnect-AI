@@ -8,14 +8,13 @@ Three free services, all connected to your GitHub repo. Total time: ~20 minutes.
 
 ## Step 1 — Database (Neon, ~3 min)
 1. Go to neon.tech → sign in with GitHub → Create project (name: `mediconnect`).
-2. From the project's Connection Details, note: **host** (e.g. `ep-xxxx.aws.neon.tech`), **database** name, **user**, **password**. Port is 5432.
-   - If the host string shows a pooler host (`-pooler` in the name), use the **direct** host for this app (remove `-pooler`) — SQLAlchemy holds its own pool.
+2. Copy the project's **connection string** (Connection Details → Connection string). That one value is all you need — do not split it into host/user/password parts, and never paste it into chat.
 
 ## Step 2 — Backend (Render, ~7 min)
 1. Go to render.com → sign in with GitHub → **New + → Blueprint** → select the `MediConnect-AI` repo. Render reads `render.yaml` and creates the `mediconnect-backend` service.
 2. Fill in the env vars it asks for (`sync: false` ones):
    - `SECRET_KEY` — any long random string (40+ characters)
-   - `POSTGRES_HOST`, `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB` — from Neon (Step 1)
+   - `DATABASE_URL` — paste the full Neon connection string from Step 1 (the backend adds the driver and TLS settings itself)
    - `FRONTEND_ORIGINS` — leave blank for now; you will set it in Step 4
 3. Deploy. First build takes a few minutes. When it is live, open `https://mediconnect-backend.onrender.com/api/health` — you should see `{"status":"ok",...}`.
 4. **Seed the demo data:** in the Render service → **Shell** tab, run:
@@ -46,12 +45,12 @@ Three free services, all connected to your GitHub repo. Total time: ~20 minutes.
 | Render | `AUTO_CREATE_SCHEMA` | `true` |
 | Render | `AI_MOCK_MODE` | `true` (keep mock AI for the demo; no API key needed) |
 | Render | `SECRET_KEY` | long random string |
-| Render | `POSTGRES_*` | from Neon |
+| Render | `DATABASE_URL` | full Neon connection string |
 | Render | `FRONTEND_ORIGINS` | your Vercel URL |
 | Vercel | `API_PROXY_TARGET` | your Render backend URL |
 
 ## If something fails
 - **Frontend loads, data doesn't** → backend asleep or down: open `/api/health` on the Render URL directly.
-- **Backend logs show Postgres connection errors** → re-check the four `POSTGRES_*` values; use Neon's direct (non-pooler) host.
+- **Backend logs show Postgres connection errors** → re-copy the full Neon connection string into `DATABASE_URL` (no extra spaces or quotes around it).
 - **Vercel build fails about root directory** → Project Settings → Root Directory must be `frontend`.
 - **Everything works locally but not live** → compare env vars against the table above; 90% of deploy failures are a missing or mistyped env var.

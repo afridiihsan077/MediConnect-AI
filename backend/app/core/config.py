@@ -1,5 +1,6 @@
 """Application configuration loaded from environment variables (.env)."""
 from functools import lru_cache
+from urllib.parse import quote, urlsplit, urlunsplit
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -16,6 +17,10 @@ class Settings(BaseSettings):
     REFRESH_TOKEN_EXPIRE_MINUTES: int = 60 * 24 * 7
 
     # --- Database ---
+    # Preferred on hosted deploys (Neon/Render): paste the provider's full
+    # connection string as one variable instead of splitting it into the
+    # POSTGRES_* parts below. When set, it wins over POSTGRES_*.
+    DATABASE_URL: str = ""
     POSTGRES_HOST: str = "localhost"
     POSTGRES_PORT: int = 5432
     POSTGRES_USER: str = "mediconnect"
@@ -44,14 +49,37 @@ class Settings(BaseSettings):
     def database_url(self) -> str:
         if self.DB_FALLBACK_SQLITE and not self.is_production:
             return "sqlite+pysqlite:///./mediconnect-dev.db"
+        if self.DATABASE_URL.strip():
+            return _normalize_database_url(self.DATABASE_URL.strip())
+        # Quote credentials so passwords with @, :, / etc. cannot corrupt the URL.
+        user = quote(self.POSTGRES_USER, safe="")
+        password = quote(self.POSTGRES_PASSWORD, safe="")
         return (
-            f"postgresql+psycopg://{self.POSTGRES_USER}:{self.POSTGRES_PASSWORD}"
+            f"postgresql+psycopg://{user}:{password}"
             f"@{self.POSTGRES_HOST}:{self.POSTGRES_PORT}/{self.POSTGRES_DB}"
         )
 
     @property
     def is_production(self) -> bool:
         return self.ENVIRONMENT == "production"
+
+
+def _normalize_database_url(url: str) -> str:
+    """Make a provider connection string usable by SQLAlchemy + psycopg.
+
+    Neon/Render hand out ``postgresql://...`` (sometimes ``postgres://...``);
+    SQLAlchemy needs the driver named. Neon also requires TLS, so add
+    ``sslmode=require`` for neon.tech hosts when the string omits it.
+    """
+    parts = urlsplit(url)
+    scheme = parts.scheme.lower()
+    if scheme in ("postgres", "postgresql"):
+        scheme = "postgresql+psycopg"
+    query = parts.query
+    host = (parts.hostname or "").lower()
+    if host.endswith("neon.tech") and "sslmode=" not in query:
+        query = f"{query}&sslmode=require" if query else "sslmode=require"
+    return urlunsplit((scheme, parts.netloc, parts.path, query, parts.fragment))
 
 
 @lru_cache

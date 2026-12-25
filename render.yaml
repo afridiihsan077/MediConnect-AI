@@ -18,15 +18,7 @@ services:
         value: "true"
       - key: SECRET_KEY
         sync: false        # set a long random string in the dashboard
-      - key: POSTGRES_HOST
-        sync: false        # from your Neon/Supabase Postgres (see DEPLOY_PRODUCTION.md)
-      - key: POSTGRES_PORT
-        value: "5432"
-      - key: POSTGRES_USER
-        sync: false
-      - key: POSTGRES_PASSWORD
-        sync: false
-      - key: POSTGRES_DB
-        sync: false
+      - key: DATABASE_URL
+        sync: false        # paste the full Neon connection string here (one value, no splitting)
       - key: FRONTEND_ORIGINS
         sync: false        # e.g. https://mediconnect-ai.vercel.app (set after the frontend deploys; localhost is not needed in prod)

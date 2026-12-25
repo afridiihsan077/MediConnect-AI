@@ -65,6 +65,11 @@ RED_FLAG_PHRASES: list[tuple[str, str]] = [
     ("facial droop", "possible stroke signs"),
     ("face is drooping", "possible stroke signs"),
     ("one side is weak", "possible stroke signs"),
+    ("one-sided weakness", "possible stroke signs"),
+    ("weakness on one side", "possible stroke signs"),
+    ("speech difficulty", "possible stroke signs"),
+    ("difficulty speaking", "possible stroke signs"),
+    ("trouble speaking", "possible stroke signs"),
     ("suicidal", "suicidal intent"),
     ("kill myself", "suicidal intent"),
     ("end my life", "suicidal intent"),
@@ -145,17 +150,17 @@ SPECIALTY_ALIASES: dict[str, str] = {
 KEYWORD_SPECIALTY_MAP: list[tuple[tuple[str, ...], str]] = [
     (("rash", "itching", "skin", "acne", "eczema", "hair loss"), "Dermatology"),
     (("chest", "heart", "palpitation", "blood pressure", "hypertension"), "Cardiology"),
-    (("fever", "cough", "flu", "cold", "sore throat", "body ache", "tiredness"), "General Medicine"),
+    (("fever", "cough", "flu", "cold", "sore throat", "body ache", "body pain", "tiredness", "weakness", "headache"), "General Medicine"),
     (("stomach", "abdominal", "digest", "acidity", "vomit", "diarrhea", "constipation"), "Gastroenterology"),
     (("bone", "joint", "knee", "back pain", "shoulder pain", "sprain"), "Orthopedics"),
     (("ear", "nose", "throat", "sinus", "tonsil", "hearing"), "ENT"),
     (("ear pain", "ear", "nose", "throat", "sinus", "tonsil", "hearing"), "ENT"),
-    (("anxiety", "depress", "stress", "panic", "sleep problem", "insomnia"), "Psychiatry"),
+    (("anxiety", "anxious", "depress", "stress", "panic", "sleep problem", "insomnia", "feeling sad", "low mood", "uninterested", "emotionally exhausted"), "Psychiatry"),
     (("child", "baby", "infant", "toddler", "kid "), "Pediatrics"),
-    (("pregnan", "period", "menstrual", "gynec", "menstruation"), "Gynecology"),
+    (("pregnan", "menstrual", "menstrual period", "gynec", "menstruation", "irregular period"), "Gynecology"),
     (("tooth", "teeth", "gum", "dental"), "Dentistry"),
     (("eye", "vision", "blurry", "sight"), "Ophthalmology"),
-    (("headache", "migraine", "dizzy", "dizziness", "numbness"), "Neurology"),
+    (("migraine", "dizzy", "dizziness", "numbness", "tremor", "seizure"), "Neurology"),
     (("urine", "kidney", "burning urination", "urination"), "Urology"),
     (("urine", "burning urination", "urination", "prostate"), "Urology"),
     (("kidney", "renal", "dialysis", "creatinine"), "Nephrology"),
@@ -181,6 +186,10 @@ class MockSymptomProvider(SymptomAnalysisProvider):
             hits = sum(1 for k in keywords if k in lowered)
             if hits > 0:
                 matches.append((hits, specialty))
+        best: dict[str, int] = {}
+        for hits, specialty in matches:
+            best[specialty] = max(best.get(specialty, 0), hits)
+        matches = [(hits, specialty) for specialty, hits in best.items()]
         matches.sort(key=lambda m: (-m[0], m[1]))
 
         if emergency_hits:
@@ -213,6 +222,13 @@ class MockSymptomProvider(SymptomAnalysisProvider):
 
         primary = matches[0][1]
         alternate = matches[1][1] if len(matches) > 1 else None
+        # A child patient goes to Pediatrics first, whatever the symptom
+        # keywords score: fever+cough in a five-year-old is a pediatric
+        # presentation, not General Medicine or Pulmonology.
+        if any(k in lowered for k in ("child", "baby", "infant", "toddler", "kid ", "year-old", "year old", "months old")):
+            if primary != "Pediatrics":
+                alternate = primary
+            primary = "Pediatrics"
         confidence = "high" if matches[0][0] >= 2 else "medium"
         return SymptomAnalysisResult(
             primary_specialty=primary,
